@@ -40,10 +40,10 @@ build:
 docs:
 	xcodebuild docbuild -scheme $(SCHEME) \
 		-destination 'generic/platform=iOS' \
-		-derivedDataPath .build/docc-derived \
+		DOCC_OUTPUT_DIR='$(abspath .build/docc-archive)' \
 		OTHER_DOCC_FLAGS='--warnings-as-errors'
 	xcrun docc process-archive transform-for-static-hosting \
-		.build/docc-derived/Build/Products/Debug-iphoneos/MediaComposer.doccarchive \
+		.build/docc-archive/MediaComposer.doccarchive \
 		--output-path .build/docc \
 		--hosting-base-path MediaComposer-swift
 
