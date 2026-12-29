@@ -19,7 +19,7 @@ Add to your `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/botforge-pro/MediaComposer-swift.git", from: "1.0.0")
+    .package(url: "https://github.com/botforge-pro/MediaComposer-swift.git", from: "2.0.0")
 ]
 ```
 
@@ -29,18 +29,34 @@ Or in Xcode: File → Add Package Dependencies → paste the repository URL.
 
 ### Basic Usage
 
+The composer asks for nothing. The app asks for the photos when the person starts adding them,
+opens the composer with the answers, and asks for the camera when the person taps its tile. A
+refusal is the app's to explain: it passes its own banner, shown above the grid. A refused
+camera has no tile; refused photos leave only the camera.
+
 ```swift
 import MediaComposer
 
 struct ContentView: View {
     @State private var showComposer = false
+    @State private var photos = MediaComposerAccess.refused
+    @State private var camera = MediaComposerAccess.notAsked
 
     var body: some View {
         Button("Select Photo") {
-            showComposer = true
+            Task {
+                photos = await askForPhotos()   // the app's own request, e.g. through Access
+                camera = await readCamera()
+                showComposer = true
+            }
         }
         .sheet(isPresented: $showComposer) {
-            MediaComposerView { result in
+            MediaComposerView(photos: photos, camera: camera) {
+                camera = await askForCamera()
+                return camera
+            } banner: {
+                if photos == .refused { Text("Allow photo access in Settings to pick photos") }
+            } onSend: { result in
                 // result.images, result.caption, result.coordinates
                 if result.source == .camera {
                     // Taken just now: not in the photo library yet
@@ -71,7 +87,11 @@ let config = MediaComposerConfiguration(
     captionMode: .optional // .none, .optional, or .required
 )
 
-MediaComposerView(configuration: config) { result in
+MediaComposerView(configuration: config, photos: photos, camera: camera) {
+    await askForCamera()
+} banner: {
+    EmptyView()
+} onSend: { result in
     // ...
 } onError: { error in
     // ...
@@ -98,16 +118,16 @@ MediaComposerView(configuration: config) { result in
 
 ```swift
 // Default: single photo, optional caption, camera enabled
-MediaComposerView(configuration: .default) { ... }
+MediaComposerView(configuration: .default, photos: photos, camera: camera, ...)
 
 // Photo only: single photo, no caption
-MediaComposerView(configuration: .photoOnly) { ... }
+MediaComposerView(configuration: .photoOnly, photos: photos, camera: camera, ...)
 
 // Gallery only: no camera cell
-MediaComposerView(configuration: .galleryOnly) { ... }
+MediaComposerView(configuration: .galleryOnly, photos: photos, camera: camera, ...)
 
 // Multiple photos
-MediaComposerView(configuration: .multiplePhotos(max: 10)) { ... }
+MediaComposerView(configuration: .multiplePhotos(max: 10), photos: photos, camera: camera, ...)
 ```
 
 ## Localization
@@ -133,7 +153,13 @@ Add to your `Info.plist`:
 <string>Select photos to share</string>
 <key>NSCameraUsageDescription</key>
 <string>Take photos to share</string>
+<key>PHPhotoLibraryPreventAutomaticLimitedAccessAlert</key>
+<true/>
 ```
+
+With limited photo access iOS otherwise offers to pick more photos on its own the first time the
+composer reads the library. The last key stops that; the app offers the choice instead, for
+example with a "Change selection" button in `banner`.
 
 ## Development
 

@@ -3,8 +3,12 @@ import ImageIO
 import SwiftUI
 import UIKit
 
-public struct MediaComposerView: View {
+public struct MediaComposerView<Banner: View>: View {
   private let configuration: MediaComposerConfiguration
+  private let photos: MediaComposerAccess
+  private let camera: MediaComposerAccess
+  private let askForCamera: @MainActor () async -> MediaComposerAccess
+  private let banner: Banner
   private let onSend: (MediaComposerResult) -> Void
   private let onError: (Error) -> Void
   private let onCancel: () -> Void
@@ -16,13 +20,25 @@ public struct MediaComposerView: View {
   @State private var pastedImage: UIImage?
   @State private var pastedCoordinates: CLLocationCoordinate2D?
 
+  /// The app asks for the photos before it opens the composer and passes the answers in; the
+  /// composer asks for nothing, so `photos` is never `.notAsked`. `askForCamera` runs when the
+  /// person taps a camera not asked yet, and the camera opens if it answers `.granted`. `banner`
+  /// is the app's own explanation of a refusal, shown above the grid.
   public init(
     configuration: MediaComposerConfiguration = .default,
+    photos: MediaComposerAccess,
+    camera: MediaComposerAccess,
+    askForCamera: @escaping @MainActor () async -> MediaComposerAccess,
+    @ViewBuilder banner: () -> Banner,
     onSend: @escaping (MediaComposerResult) -> Void,
     onError: @escaping (Error) -> Void,
     onCancel: @escaping () -> Void
   ) {
     self.configuration = configuration
+    self.photos = photos
+    self.camera = camera
+    self.askForCamera = askForCamera
+    self.banner = banner()
     self.onSend = onSend
     self.onError = onError
     self.onCancel = onCancel
@@ -33,10 +49,12 @@ public struct MediaComposerView: View {
   public var body: some View {
     NavigationStack {
       VStack(spacing: 0) {
+        banner
         PhotoGridView(
           viewModel: viewModel,
-          showCameraCell: configuration.showCamera,
-          onCameraTap: { showCamera = true },
+          layout: GridLayout(showCamera: configuration.showCamera, photos: photos, camera: camera),
+          camera: camera,
+          onCameraTap: openCamera,
           onCameraError: onError
         )
         .allowsHitTesting(!isSending)
@@ -91,8 +109,10 @@ public struct MediaComposerView: View {
     .presentationDetents([.medium, .large])
     .presentationDragIndicator(.visible)
     .interactiveDismissDisabled(isSending)
-    .task {
-      await viewModel.requestAuthorization()
+    .task(id: photos) {
+      if photos == .granted {
+        viewModel.loadAssets()
+      }
     }
     .fullScreenCover(isPresented: $showCamera) {
       CameraView { image in
@@ -202,37 +222,28 @@ public struct MediaComposerView: View {
 
   // MARK: - Actions
 
+  private func openCamera() {
+    switch camera {
+    case .granted:
+      showCamera = true
+    case .notAsked:
+      Task {
+        if await askForCamera() == .granted {
+          showCamera = true
+        }
+      }
+    case .refused:
+      fatalError("A refused camera has no cell to tap")
+    }
+  }
+
   private func handlePaste() {
     guard let image = UIPasteboard.general.image else {
       onError(MediaComposerError.noImageInClipboard)
       return
     }
-    pastedCoordinates = Self.extractGPSFromPasteboard()
+    pastedCoordinates = PasteboardLocation.read()
     pastedImage = image
-  }
-
-  private static func extractGPSFromPasteboard() -> CLLocationCoordinate2D? {
-    let imageTypes = ["public.jpeg", "public.png", "public.tiff", "public.heic"]
-    for type in imageTypes {
-      guard let data = UIPasteboard.general.data(forPasteboardType: type) else { continue }
-      guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { continue }
-      guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
-      else {
-        continue
-      }
-      guard let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] else {
-        continue
-      }
-      guard let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
-        let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double,
-        let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
-        let lonRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String
-      else { continue }
-      let latitude = latRef == "S" ? -lat : lat
-      let longitude = lonRef == "W" ? -lon : lon
-      return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
-    }
-    return nil
   }
 
   // MARK: - Send
@@ -257,6 +268,32 @@ public struct MediaComposerView: View {
 }
 
 // MARK: - Clipboard Preview
+
+private enum PasteboardLocation {
+  static func read() -> CLLocationCoordinate2D? {
+    let imageTypes = ["public.jpeg", "public.png", "public.tiff", "public.heic"]
+    for type in imageTypes {
+      guard let data = UIPasteboard.general.data(forPasteboardType: type) else { continue }
+      guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { continue }
+      guard let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [String: Any]
+      else {
+        continue
+      }
+      guard let gps = properties[kCGImagePropertyGPSDictionary as String] as? [String: Any] else {
+        continue
+      }
+      guard let lat = gps[kCGImagePropertyGPSLatitude as String] as? Double,
+        let lon = gps[kCGImagePropertyGPSLongitude as String] as? Double,
+        let latRef = gps[kCGImagePropertyGPSLatitudeRef as String] as? String,
+        let lonRef = gps[kCGImagePropertyGPSLongitudeRef as String] as? String
+      else { continue }
+      let latitude = latRef == "S" ? -lat : lat
+      let longitude = lonRef == "W" ? -lon : lon
+      return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+    return nil
+  }
+}
 
 private struct PastedImage: Identifiable {
   let id = UUID()

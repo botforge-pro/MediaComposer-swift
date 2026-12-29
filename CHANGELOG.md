@@ -4,6 +4,31 @@ All notable changes to this project are documented in this file.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.0] - 2026-12-29
+
+This release breaks source compatibility: `MediaComposerView`'s initializer now requires
+`photos`, `camera`, `askForCamera` and `banner`.
+
+### Added
+
+- `MediaComposerAccess`: the app's answer about photo or camera access, `.granted`, `.notAsked`
+  (the camera only) or `.refused`.
+
+### Changed
+
+- `MediaComposerView` no longer asks for photo or camera access, and no longer draws refusal
+  tiles that open Settings. The app asks for the photos before opening the composer and passes
+  `photos` and `camera` as `MediaComposerAccess` (`.granted`, `.notAsked`, `.refused`); a tap on
+  a camera not asked yet calls the app's `askForCamera` and opens the camera if it answers
+  `.granted`. The app explains a refusal with its own `banner`, shown above the grid. A refused
+  camera has no tile; refused photos leave only the camera.
+- The grid reloads when the photo library changes, for example after the person shares more
+  photos with an app that has limited access.
+
+### Removed
+
+- The `mediaComposer.openSettings` and `mediaComposer.photoAccessMessage` strings.
+
 ## [1.0.0] - 2026-11-10
 
 The first tagged release. Requires iOS 17 and Swift 6. Add the package by version:

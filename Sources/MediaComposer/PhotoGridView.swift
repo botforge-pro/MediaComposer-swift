@@ -5,7 +5,8 @@ import UIKit
 
 struct PhotoGridView: View {
   @Bindable var viewModel: MediaComposerViewModel
-  let showCameraCell: Bool
+  let layout: GridLayout
+  let camera: MediaComposerAccess
   let onCameraTap: () -> Void
   let onCameraError: (Error) -> Void
 
@@ -15,74 +16,37 @@ struct PhotoGridView: View {
     (UIScreen.main.bounds.width - spacing * 2) / 3
   }
 
-  private var hasPhotoAccess: Bool {
-    viewModel.authorizationStatus == .authorized || viewModel.authorizationStatus == .limited
-  }
-
-  private var isCheckingAuthorization: Bool {
-    viewModel.authorizationStatus == .notDetermined
-  }
-
   var body: some View {
     ScrollView {
       VStack(spacing: spacing) {
-        if isCheckingAuthorization {
-          ProgressView()
-            .frame(maxWidth: .infinity, minHeight: 200)
-        } else if showCameraCell {
-          if hasPhotoAccess {
-            topSectionWithCamera
-            photosGrid(startingAt: 4)
-          } else {
-            HStack(spacing: spacing) {
-              CameraPreviewCell(onTap: onCameraTap, onError: onCameraError)
-                .frame(width: cellSize, height: cellSize * 2 + spacing)
-
-              photoAccessDeniedView
-            }
+        switch layout {
+        case .cameraAndPhotos:
+          topSectionWithCamera
+          photosGrid(startingAt: 4)
+        case .camera:
+          HStack(spacing: spacing) {
+            cameraCell
+            Spacer(minLength: 0)
           }
-        } else if hasPhotoAccess {
+        case .photos:
           photosGrid(startingAt: 0)
-        } else {
-          photoAccessDeniedView
-            .padding(.top, 40)
+        case .empty:
+          EmptyView()
         }
       }
     }
   }
 
-  // MARK: - Photo Access Denied
-
-  private var photoAccessDeniedView: some View {
-    VStack(spacing: 12) {
-      Image(systemName: "photo.on.rectangle.angled")
-        .font(.system(size: 32))
-        .foregroundStyle(.secondary)
-
-      Text(L10n.mediaComposerPhotoAccessMessage)
-        .font(.subheadline)
-        .foregroundStyle(.secondary)
-        .multilineTextAlignment(.center)
-
-      Button {
-        if let url = URL(string: UIApplication.openSettingsURLString) {
-          UIApplication.shared.open(url)
-        }
-      } label: {
-        Text(L10n.mediaComposerOpenSettings)
-          .font(.subheadline)
-          .fontWeight(.medium)
-      }
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
+  private var cameraCell: some View {
+    CameraPreviewCell(camera: camera, onTap: onCameraTap, onError: onCameraError)
+      .frame(width: cellSize, height: cellSize * 2 + spacing)
   }
 
   // MARK: - Top Section with Camera
 
   private var topSectionWithCamera: some View {
     HStack(spacing: spacing) {
-      CameraPreviewCell(onTap: onCameraTap, onError: onCameraError)
-        .frame(width: cellSize, height: cellSize * 2 + spacing)
+      cameraCell
 
       VStack(spacing: spacing) {
         HStack(spacing: spacing) {
@@ -155,21 +119,18 @@ struct PhotoGridView: View {
 // MARK: - Camera Preview Cell
 
 private struct CameraPreviewCell: View {
+  let camera: MediaComposerAccess
   let onTap: () -> Void
   let onError: (Error) -> Void
 
-  private var cameraAccess: AVAuthorizationStatus {
-    AVCaptureDevice.authorizationStatus(for: .video)
-  }
-
   var body: some View {
-    switch cameraAccess {
-    case .denied, .restricted:
-      CameraAccessDeniedCell()
-    case .authorized:
+    switch camera {
+    case .granted:
       cameraButton { CameraPreviewView(onError: onError) }
-    default:
+    case .notAsked:
       cameraButton { Color.black }
+    case .refused:
+      fatalError("A refused camera has no cell: the app's banner says why")
     }
   }
 
@@ -189,26 +150,6 @@ private struct CameraPreviewCell: View {
     }
     .buttonStyle(.plain)
     .clipped()
-  }
-}
-
-private struct CameraAccessDeniedCell: View {
-  var body: some View {
-    Button {
-      if let url = URL(string: UIApplication.openSettingsURLString) {
-        UIApplication.shared.open(url)
-      }
-    } label: {
-      ZStack {
-        Color.black
-
-        Image(systemName: "camera.slash.fill")
-          .font(.system(size: 28))
-          .foregroundStyle(.white)
-      }
-    }
-    .buttonStyle(.plain)
-    .accessibilityLabel(L10n.mediaComposerOpenSettings)
   }
 }
 

@@ -11,7 +11,6 @@ final class MediaComposerViewModel {
   private(set) var assets: [PHAsset] = []
   private(set) var thumbnails: [String: UIImage] = [:]
   private(set) var selectedAssetIDs: [String] = []
-  private(set) var authorizationStatus: PHAuthorizationStatus = .notDetermined
   private(set) var hasMoreAssets = true
 
   let maxSelection: Int
@@ -22,6 +21,7 @@ final class MediaComposerViewModel {
   private let thumbnailSize = CGSize(width: 200, height: 200)
   private let pageSize = 50
   private var fetchResult: PHFetchResult<PHAsset>?
+  private var libraryObserver: LibraryObserver?
 
   // MARK: - Init
 
@@ -30,15 +30,6 @@ final class MediaComposerViewModel {
   }
 
   // MARK: - Public Methods
-
-  func requestAuthorization() async {
-    let status = await PHPhotoLibrary.requestAuthorization(for: .readWrite)
-    authorizationStatus = status
-
-    if status == .authorized || status == .limited {
-      loadInitialAssets()
-    }
-  }
 
   func loadMoreIfNeeded(currentAsset: PHAsset) {
     guard hasMoreAssets else { return }
@@ -128,8 +119,7 @@ final class MediaComposerViewModel {
   func getSelectedImages() async throws -> [UIImage] {
     var images: [UIImage] = []
 
-    for id in selectedAssetIDs {
-      guard let asset = assets.first(where: { $0.localIdentifier == id }) else { continue }
+    for asset in selectedAssets() {
       let image = try await loadFullImage(for: asset)
       images.append(image)
     }
@@ -138,23 +128,50 @@ final class MediaComposerViewModel {
   }
 
   func getFirstCoordinates() -> CLLocationCoordinate2D? {
-    for id in selectedAssetIDs {
-      guard let asset = assets.first(where: { $0.localIdentifier == id }),
-        let location = asset.location
-      else { continue }
-      return location.coordinate
-    }
-    return nil
+    selectedAssets().lazy.compactMap(\.location).first?.coordinate
+  }
+
+  private func selectedAssets() -> [PHAsset] {
+    let found = PHAsset.fetchAssets(withLocalIdentifiers: selectedAssetIDs, options: nil)
+    var byID: [String: PHAsset] = [:]
+    found.enumerateObjects { asset, _, _ in byID[asset.localIdentifier] = asset }
+    return selectedAssetIDs.compactMap { byID[$0] }
   }
 
   // MARK: - Private Methods
 
-  private func loadInitialAssets() {
+  func loadAssets() {
+    if libraryObserver == nil {
+      libraryObserver = LibraryObserver { [weak self] change in self?.apply(change) }
+    }
+    assets = []
+    hasMoreAssets = true
     let options = PHFetchOptions()
     options.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
 
     fetchResult = PHAsset.fetchAssets(with: .image, options: options)
     loadMoreAssets()
+  }
+
+  private func apply(_ change: PHChange) {
+    guard let current = fetchResult, let details = change.changeDetails(for: current) else {
+      return
+    }
+    for asset in details.removedObjects + details.changedObjects {
+      thumbnails[asset.localIdentifier] = nil
+    }
+    let shown = max(assets.count, pageSize)
+    fetchResult = details.fetchResultAfterChanges
+    loadAssets(upTo: shown)
+    let stillThere = Set(selectedAssets().map(\.localIdentifier))
+    selectedAssetIDs.removeAll { !stillThere.contains($0) }
+  }
+
+  private func loadAssets(upTo count: Int) {
+    guard let fetchResult else { return }
+    let end = min(count, fetchResult.count)
+    assets = (0..<end).map { fetchResult.object(at: $0) }
+    hasMoreAssets = end < fetchResult.count
   }
 
   private func loadMoreAssets() {
@@ -175,5 +192,24 @@ final class MediaComposerViewModel {
 
     assets.append(contentsOf: newAssets)
     hasMoreAssets = endIndex < fetchResult.count
+  }
+}
+
+private final class LibraryObserver: NSObject, PHPhotoLibraryChangeObserver {
+  private let onChange: @MainActor @Sendable (PHChange) -> Void
+
+  init(onChange: @escaping @MainActor @Sendable (PHChange) -> Void) {
+    self.onChange = onChange
+    super.init()
+    PHPhotoLibrary.shared().register(self)
+  }
+
+  deinit {
+    PHPhotoLibrary.shared().unregisterChangeObserver(self)
+  }
+
+  func photoLibraryDidChange(_ changeInstance: PHChange) {
+    let onChange = onChange
+    Task { @MainActor in onChange(changeInstance) }
   }
 }
