@@ -1,7 +1,6 @@
 SWIFT_SOURCES = Sources Tests Package.swift
 SCHEME = MediaComposer
-SIMULATOR ?= $(shell xcrun simctl list devices available -j | python3 -c \
-	"import json,sys; print(sorted(d['name'] for v in json.load(sys.stdin)['devices'].values() for d in v if 'iPhone' in d['name'])[-1])")
+SIMULATOR ?= iPhone 18 Pro Max
 SIMULATOR_DESTINATION = platform=iOS Simulator,name=$(SIMULATOR)
 VERSION = $(shell sed -n 's/^\#\# \[\([0-9.]*\)\].*/\1/p' CHANGELOG.md | head -1)
 
